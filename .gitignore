@@ -1,0 +1,8 @@
+/target/
+*.exe
+*.pdb
+/progress/
+~$*
+*.tmp
+.DS_Store
+Thumbs.db
