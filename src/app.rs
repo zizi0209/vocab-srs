@@ -328,8 +328,26 @@ impl App {
             return;
         };
         let voice = slot.progress.voice_preference;
-        if let Err(err) = self.speaker.speak(text, voice) {
-            self.status_message = Some(format!("Lỗi phát âm: {err}"));
+        match self.speaker.speak(text, voice) {
+            Ok(()) => {
+                let notice = if self.screen == Screen::Study
+                    && matches!(self.study_phase, StudyPhase::Answering)
+                {
+                    "🔊 Đang phát âm gợi ý...".to_string()
+                } else {
+                    format!("🔊 Đang đọc: {text}")
+                };
+                if self.screen == Screen::Flashcard {
+                    if let Some(fc) = self.flashcard.as_mut() {
+                        fc.study_notice = Some(notice);
+                    }
+                } else {
+                    self.status_message = Some(notice);
+                }
+            }
+            Err(err) => {
+                self.status_message = Some(format!("Lỗi phát âm: {err}"));
+            }
         }
     }
 
@@ -732,13 +750,17 @@ impl App {
         match self.study_phase.clone() {
             StudyPhase::Answering => self.handle_answering_key(key),
             StudyPhase::FeedbackCorrect { .. } => match key.code {
-                KeyCode::Enter | KeyCode::Char(' ') => self.advance_to_next_card(),
+                KeyCode::Enter | KeyCode::Char(' ') => {
+                    self.status_message = None;
+                    self.advance_to_next_card();
+                }
                 KeyCode::Char('p' | 'P') => self.speak_current_word(),
                 KeyCode::Char('e' | 'E') => self.speak_current_example(),
                 KeyCode::Char('a' | 'A') => self.toggle_auto_pronounce(deck_idx),
                 KeyCode::Char('v' | 'V') => self.toggle_voice_preference(deck_idx, true),
                 KeyCode::Esc => {
                     let _ = self.speaker.stop();
+                    self.status_message = None;
                     self.active_card = None;
                     self.screen = Screen::DeckMenu;
                 }
@@ -752,10 +774,12 @@ impl App {
             } => match key.code {
                 KeyCode::Esc => {
                     let _ = self.speaker.stop();
+                    self.status_message = None;
                     self.active_card = None;
                     self.screen = Screen::DeckMenu;
                 }
                 KeyCode::Tab | KeyCode::F(1) => {
+                    self.status_message = None;
                     self.advance_to_next_card();
                 }
                 KeyCode::Backspace => {
@@ -789,6 +813,7 @@ impl App {
                         .and_then(|c| c.entry.ipa.as_deref());
                     let check = evaluate_typing_with_reading(&retype_input, &evaluation.expected, reading);
                     if check.is_correct {
+                        self.status_message = None;
                         self.advance_to_next_card();
                     } else {
                         self.study_phase = StudyPhase::FeedbackIncorrect {
@@ -851,6 +876,7 @@ impl App {
     }
 
     fn grade_current_card(&mut self, gave_up: bool) {
+        self.status_message = None;
         let Some(card) = self.active_card.clone() else {
             return;
         };

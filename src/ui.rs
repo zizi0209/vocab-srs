@@ -1,5 +1,5 @@
 use crate::app::{ActiveCard, App, DeckSlot, FlashcardSession, Screen, StudyPhase};
-use crate::quiz::{contains_japanese, split_sentence_for_highlight};
+use crate::quiz::{contains_japanese, mask_word_in_sentence, split_sentence_for_highlight};
 use crate::srs::{rank_weak_words, PromptReason};
 use crate::storage::progress_file_path;
 use ratatui::layout::{Alignment, Constraint, Direction, Layout, Rect};
@@ -778,17 +778,25 @@ fn render_study_card(frame: &mut Frame, app: &App, card: &ActiveCard, area: Rect
         ),
     ]));
 
+    let is_revealed = !matches!(app.study_phase, StudyPhase::Answering);
     if let Some(note) = &card.entry.note {
-        lines.push(Line::from(vec![
-            Span::styled("Ghi chú: ", Style::default().fg(MUTED)),
-            Span::styled(note.clone(), Style::default().fg(ACCENT)),
-        ]));
+        if is_revealed {
+            lines.push(Line::from(vec![
+                Span::styled("Ghi chú: ", Style::default().fg(MUTED)),
+                Span::styled(note.clone(), Style::default().fg(ACCENT)),
+            ]));
+        } else if let (Some(tag), _) = split_note_tag_and_tip(Some(note)) {
+            let masked_tag = mask_word_in_sentence(&tag, &card.entry.word);
+            lines.push(Line::from(vec![
+                Span::styled("Chủ đề:  ", Style::default().fg(MUTED)),
+                Span::styled(format!("[{masked_tag}]"), Style::default().fg(ACCENT)),
+            ]));
+        }
     }
 
     lines.push(Line::from(""));
 
     // Example sentence (masked during Answering, highlighted during Feedback)
-    let is_revealed = !matches!(app.study_phase, StudyPhase::Answering);
     if let Some(example) = &card.entry.example {
         if is_revealed {
             let mut spans = vec![Span::styled("Ví dụ: ", Style::default().fg(MUTED))];

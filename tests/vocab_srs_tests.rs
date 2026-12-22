@@ -383,6 +383,11 @@ fn flashcard_batch_transitions_to_typing_even_when_unseen_words_remain() {
         app.handle_key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE));
     }
     app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    app.handle_key(KeyEvent::new(KeyCode::Char('p'), KeyModifiers::NONE));
+    assert_eq!(
+        app.status_message.as_deref(),
+        Some("🔊 Đang đọc: goods")
+    );
     app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
     assert_eq!(app.screen, Screen::Flashcard);
 
@@ -393,8 +398,14 @@ fn flashcard_batch_transitions_to_typing_even_when_unseen_words_remain() {
         app.handle_key(KeyEvent::new(KeyCode::Char('2'), KeyModifiers::NONE));
     }
     assert_eq!(app.screen, Screen::Study);
+    let answering_word = app.active_card.as_ref().unwrap().entry.word.clone();
     app.handle_key(KeyEvent::new(KeyCode::Char('p'), KeyModifiers::CONTROL));
     assert_eq!(app.active_card.as_ref().unwrap().input, "");
+    assert_eq!(
+        app.status_message.as_deref(),
+        Some("🔊 Đang phát âm gợi ý...")
+    );
+    assert!(!app.status_message.as_deref().unwrap().contains(&answering_word));
     app.handle_key(KeyEvent::new(KeyCode::F(1), KeyModifiers::NONE));
     assert!(matches!(app.study_phase, StudyPhase::FeedbackIncorrect { .. }));
     app.handle_key(KeyEvent::new(KeyCode::Char('p'), KeyModifiers::CONTROL));
@@ -464,4 +475,61 @@ fn japanese_n5_supports_kanji_kana_romaji_typing_and_furigana_cloze() {
     assert!(evaluate_typing_with_reading("コーヒー", "コーヒー", Some("コーヒー (koohii)")).is_correct);
     assert!(evaluate_typing_with_reading("こーひー", "コーヒー", Some("コーヒー (koohii)")).is_correct);
     assert!(evaluate_typing_with_reading("koohii", "コーヒー", Some("コーヒー (koohii)")).is_correct);
+}
+
+#[test]
+fn study_screen_hides_note_spoiler_while_answering_and_reveals_after() {
+    let tmp = unique_temp_dir("note_spoiler");
+    let decks_dir = tmp.join("decks");
+    std::fs::create_dir_all(&decks_dir).unwrap();
+
+    let deck_path = decks_dir.join("spoiler_check.xlsx");
+    let mut wb = Workbook::new();
+    let ws = wb.add_worksheet();
+    ws.write_string(0, 0, "word").unwrap();
+    ws.write_string(0, 1, "meaning").unwrap();
+    ws.write_string(0, 2, "example").unwrap();
+    ws.write_string(0, 3, "note").unwrap();
+    ws.write_string(1, 0, "noon").unwrap();
+    ws.write_string(1, 1, "giua trua").unwrap();
+    ws.write_string(1, 2, "We should be there by noon.").unwrap();
+    ws.write_string(1, 3, "[Study4 List 1 · daily · beginner] Noon = 12 gio trua").unwrap();
+    wb.save(&deck_path).unwrap();
+
+    let mut app = App::initialize_with(vec![decks_dir], TtsSpeaker::disabled()).expect("init app");
+    app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    app.handle_key(KeyEvent::new(KeyCode::Char(' '), KeyModifiers::NONE));
+    app.handle_key(KeyEvent::new(KeyCode::Char('2'), KeyModifiers::NONE));
+    assert_eq!(app.screen, Screen::Study);
+    assert_eq!(app.study_phase, StudyPhase::Answering);
+
+    let render_text = |app: &App| -> String {
+        let backend = ratatui::backend::TestBackend::new(100, 30);
+        let mut terminal = ratatui::Terminal::new(backend).unwrap();
+        terminal.draw(|f| vocab_srs::ui::render(f, app)).unwrap();
+        let buf = terminal.backend().buffer();
+        buf.content()
+            .iter()
+            .map(|c| c.symbol())
+            .collect::<Vec<_>>()
+            .join("")
+    };
+
+    let answering_view = render_text(&app);
+    assert!(answering_view.contains("[Study4 List 1"));
+    assert!(
+        !answering_view.contains("Noon = 12 gio trua"),
+        "Memory tip spoiler must stay hidden while answering"
+    );
+
+    for ch in "noon".chars() {
+        app.handle_key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE));
+    }
+    app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    assert!(matches!(app.study_phase, StudyPhase::FeedbackCorrect { .. }));
+
+    let revealed_view = render_text(&app);
+    assert!(revealed_view.contains("Noon = 12 gio trua"));
+
+    let _ = std::fs::remove_dir_all(&tmp);
 }

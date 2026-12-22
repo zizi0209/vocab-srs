@@ -161,26 +161,52 @@ $enVoices = $allVoices | Where-Object { $_.VoiceInfo.Culture.Name -like 'en*' }
 $jaVoices = $allVoices | Where-Object { $_.VoiceInfo.Culture.Name -like 'ja*' }
 $defaultFemale = $enVoices | Where-Object { $_.VoiceInfo.Gender -eq 'Female' } | Select-Object -First 1
 if ($defaultFemale) { $synth.SelectVoice($defaultFemale.VoiceInfo.Name) }
-while ($null -ne ($line = [Console]::In.ReadLine())) {
-    if ($line -eq 'EXIT') { break }
-    elseif ($line -eq 'STOP') { $synth.SpeakAsyncCancelAll() }
-    elseif ($line.StartsWith('VOICE ')) {
-        $pref = $line.Substring(6).Trim().ToLower()
-        if ($pref -eq 'ja') {
-            $match = $jaVoices | Select-Object -First 1
-        } else {
-            $match = $enVoices | Where-Object { $_.VoiceInfo.Gender.ToString().ToLower() -eq $pref } | Select-Object -First 1
-        }
-        if ($match) { $synth.SelectVoice($match.VoiceInfo.Name) }
+$player = $null
+$stream = $null
+function Stop-Playback {
+    if ($script:player) {
+        try { $script:player.Stop() } catch {}
+        try { $script:player.Dispose() } catch {}
+        $script:player = $null
     }
-    elseif ($line.StartsWith('SPEAK ')) {
-        $text = $line.Substring(6).Trim()
-        if ($text.Length -gt 0) {
-            $synth.SpeakAsyncCancelAll()
-            $null = $synth.SpeakAsync($text)
-        }
+    if ($script:stream) {
+        try { $script:stream.Dispose() } catch {}
+        $script:stream = $null
     }
 }
+while ($null -ne ($line = [Console]::In.ReadLine())) {
+    try {
+        if ($line -eq 'EXIT') { break }
+        elseif ($line -eq 'STOP') { Stop-Playback }
+        elseif ($line.StartsWith('VOICE ')) {
+            $pref = $line.Substring(6).Trim().ToLower()
+            if ($pref -eq 'ja') {
+                $match = $jaVoices | Select-Object -First 1
+            } else {
+                $match = $enVoices | Where-Object { $_.VoiceInfo.Gender.ToString().ToLower() -eq $pref } | Select-Object -First 1
+            }
+            if ($match) { $synth.SelectVoice($match.VoiceInfo.Name) }
+        }
+        elseif ($line.StartsWith('SPEAK ')) {
+            $text = $line.Substring(6).Trim()
+            if ($text.Length -gt 0) {
+                Stop-Playback
+                $ms = New-Object System.IO.MemoryStream
+                $synth.SetOutputToWaveStream($ms)
+                $synth.Speak($text)
+                $synth.SetOutputToNull()
+                $ms.Position = 0
+                $script:stream = $ms
+                $script:player = New-Object System.Media.SoundPlayer($ms)
+                $script:player.Play()
+            }
+        }
+    } catch {
+        [Console]::Error.WriteLine($_.Exception.ToString())
+        exit 1
+    }
+}
+Stop-Playback
 $synth.Dispose()
 "#;
 
