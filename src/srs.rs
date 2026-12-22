@@ -182,30 +182,10 @@ pub fn select_next_prompt<'a>(
     }
 
     // 1. Intra-session words whose turn gap has elapsed.
-    let mut intra_due: Vec<(&VocabEntry, WordProgress, u64)> = deck
-        .entries
-        .iter()
-        .filter_map(|entry| {
-            let wp = progress.records.get(&entry.id)?;
-            let due_turn = wp.due_at_turn?;
-            if due_turn <= progress.total_turns {
-                Some((entry, wp.clone(), due_turn))
-            } else {
-                None
-            }
-        })
-        .collect();
-
-    if !intra_due.is_empty() {
-        intra_due.sort_by(|a, b| compare_intra_due(a, b, last_word_id));
-        let (entry, wp, _) = intra_due.remove(0);
-        let reason = intra_prompt_reason(&wp);
-        return Some(NextPrompt {
-            entry,
-            reason,
-            word_progress: wp,
-            fast_forwarded_turn: None,
-        });
+    if let Some(prompt) = select_intra_prompt(deck, progress, last_word_id, |_, due_turn| {
+        due_turn <= progress.total_turns
+    }) {
+        return Some(prompt);
     }
 
     // 2. Long-term reviews due from previous days.
@@ -237,7 +217,14 @@ pub fn select_next_prompt<'a>(
         });
     }
 
-    // 3. Unseen words from the deck.
+    // 3. Words introduced via Smart Flashcard still awaiting their first typing check.
+    if let Some(prompt) = select_intra_prompt(deck, progress, last_word_id, |wp, _| {
+        wp.last_reviewed_at.is_none()
+    }) {
+        return Some(prompt);
+    }
+
+    // 4. Unseen words from the deck.
     let unseen: Vec<&VocabEntry> = deck
         .entries
         .iter()
@@ -269,30 +256,40 @@ pub fn select_next_prompt<'a>(
         });
     }
 
-    // 4. All unseen words introduced; fast-forward to the earliest remaining intra-session word.
-    let mut future_intra: Vec<(&VocabEntry, WordProgress, u64)> = deck
+    // 5. All unseen words introduced; fast-forward to the earliest remaining intra-session word.
+    select_intra_prompt(deck, progress, last_word_id, |_, _| true)
+}
+
+fn select_intra_prompt<'a>(
+    deck: &'a Deck,
+    progress: &DeckProgress,
+    last_word_id: Option<&str>,
+    predicate: impl Fn(&WordProgress, u64) -> bool,
+) -> Option<NextPrompt<'a>> {
+    let mut candidates: Vec<(&VocabEntry, WordProgress, u64)> = deck
         .entries
         .iter()
         .filter_map(|entry| {
             let wp = progress.records.get(&entry.id)?;
             let due_turn = wp.due_at_turn?;
-            Some((entry, wp.clone(), due_turn))
+            predicate(wp, due_turn).then(|| (entry, wp.clone(), due_turn))
         })
         .collect();
 
-    if !future_intra.is_empty() {
-        future_intra.sort_by(|a, b| compare_intra_due(a, b, last_word_id));
-        let (entry, wp, due_turn) = future_intra.remove(0);
-        let reason = intra_prompt_reason(&wp);
-        return Some(NextPrompt {
-            entry,
-            reason,
-            word_progress: wp,
-            fast_forwarded_turn: Some(due_turn),
-        });
+    if candidates.is_empty() {
+        return None;
     }
 
-    None
+    candidates.sort_by(|a, b| compare_intra_due(a, b, last_word_id));
+    let (entry, wp, due_turn) = candidates.remove(0);
+    let reason = intra_prompt_reason(&wp);
+    let fast_forwarded_turn = (due_turn > progress.total_turns).then_some(due_turn);
+    Some(NextPrompt {
+        entry,
+        reason,
+        word_progress: wp,
+        fast_forwarded_turn,
+    })
 }
 
 fn select_cram_prompt<'a>(

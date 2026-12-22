@@ -314,6 +314,101 @@ fn flashcard_first_flow_introduces_batch_before_srs_repetition() {
 }
 
 #[test]
+fn flashcard_batch_transitions_to_typing_even_when_unseen_words_remain() {
+    let tmp = unique_temp_dir("flashcard_large_deck");
+    let decks_dir = tmp.join("decks");
+    std::fs::create_dir_all(&decks_dir).unwrap();
+
+    let deck_path = decks_dir.join("large_toeic.xlsx");
+    let mut wb = Workbook::new();
+    let ws = wb.add_worksheet();
+    ws.write_string(0, 0, "word").unwrap();
+    ws.write_string(0, 1, "meaning").unwrap();
+
+    let words = [
+        ("goods", "hang hoa"),
+        ("elevator", "thang may"),
+        ("bicycle", "xe dap"),
+        ("fax", "may fax"),
+        ("conference", "hoi nghi"),
+        ("invoice", "hoa don"),
+        ("receipt", "bien lai"),
+        ("budget", "ngan sach"),
+    ];
+    for (idx, (w, m)) in words.iter().enumerate() {
+        let r = (idx + 1) as u32;
+        ws.write_string(r, 0, *w).unwrap();
+        ws.write_string(r, 1, *m).unwrap();
+    }
+    wb.save(&deck_path).unwrap();
+
+    let mut app = App::initialize_with(vec![decks_dir], TtsSpeaker::disabled()).expect("init app");
+    app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    assert_eq!(app.screen, Screen::Flashcard);
+
+    // Grade first 5 cards with a mix of [2] and [3]; unseen words (invoice, receipt, budget) remain.
+    for idx in 0..5 {
+        app.handle_key(KeyEvent::new(KeyCode::Char(' '), KeyModifiers::NONE));
+        let grade = if idx % 2 == 0 { '2' } else { '3' };
+        app.handle_key(KeyEvent::new(KeyCode::Char(grade), KeyModifiers::NONE));
+    }
+
+    // Must enter typing repetition for all 5 introduced words before starting the next flashcard batch.
+    assert_eq!(app.screen, Screen::Study);
+    let mut practiced = std::collections::HashSet::new();
+    for _ in 0..5 {
+        assert_eq!(app.screen, Screen::Study);
+        let word = app.active_card.as_ref().expect("active study card").entry.word.clone();
+        practiced.insert(word.clone());
+        for ch in word.chars() {
+            app.handle_key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE));
+        }
+        app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert!(matches!(app.study_phase, StudyPhase::FeedbackCorrect { .. }));
+        app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    }
+    let expected_first_batch: std::collections::HashSet<String> =
+        ["goods", "elevator", "bicycle", "fax", "conference"]
+            .into_iter()
+            .map(str::to_string)
+            .collect();
+    assert_eq!(practiced, expected_first_batch);
+
+    // "goods" reaches its 6-turn verification at turn 8; once verified, the next flashcard batch opens.
+    assert_eq!(app.screen, Screen::Study);
+    let verify_card = app.active_card.as_ref().expect("verification card");
+    assert_eq!(verify_card.entry.word, "goods");
+    assert_eq!(verify_card.reason, PromptReason::SessionVerification);
+    for ch in "goods".chars() {
+        app.handle_key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE));
+    }
+    app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    assert_eq!(app.screen, Screen::Flashcard);
+
+    // Ctrl+P / Ctrl+E and uppercase P / E shortcuts stay safe in Study phases without leaking characters.
+    app.handle_key(KeyEvent::new(KeyCode::Char('P'), KeyModifiers::NONE));
+    for _ in 0..3 {
+        app.handle_key(KeyEvent::new(KeyCode::Char(' '), KeyModifiers::NONE));
+        app.handle_key(KeyEvent::new(KeyCode::Char('2'), KeyModifiers::NONE));
+    }
+    assert_eq!(app.screen, Screen::Study);
+    app.handle_key(KeyEvent::new(KeyCode::Char('p'), KeyModifiers::CONTROL));
+    assert_eq!(app.active_card.as_ref().unwrap().input, "");
+    app.handle_key(KeyEvent::new(KeyCode::F(1), KeyModifiers::NONE));
+    assert!(matches!(app.study_phase, StudyPhase::FeedbackIncorrect { .. }));
+    app.handle_key(KeyEvent::new(KeyCode::Char('p'), KeyModifiers::CONTROL));
+    app.handle_key(KeyEvent::new(KeyCode::Char('e'), KeyModifiers::CONTROL));
+    if let StudyPhase::FeedbackIncorrect { retype_input, .. } = &app.study_phase {
+        assert_eq!(retype_input, "");
+    } else {
+        panic!("Expected FeedbackIncorrect phase");
+    }
+
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
+#[test]
 fn legacy_progress_json_deserializes_and_audio_sanitizes() {
     let legacy_json = r#"{
         "deck_name": "it_common_starter",

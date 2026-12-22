@@ -825,7 +825,7 @@ fn render_study_card(frame: &mut Frame, app: &App, card: &ActiveCard, area: Rect
             ]));
         } else {
             lines.push(Line::from(Span::styled(
-                "       [Nhấn F2 để hiện dịch nghĩa | F3 để nghe gợi ý phát âm]",
+                "       [Nhấn F2 để hiện dịch nghĩa | F3 hoặc Ctrl+P để nghe gợi ý phát âm]",
                 Style::default().fg(MUTED),
             )));
         }
@@ -1030,7 +1030,7 @@ fn render_study_footer(frame: &mut Frame, phase: &StudyPhase, area: Rect) {
             Span::raw(" Đáp án  "),
             key_span("[F2]"),
             Span::raw(" Dịch  "),
-            key_span("[F3]"),
+            key_span("[F3/Ctrl+P]"),
             Span::raw(" Nghe từ  "),
             key_span("[F5]"),
             Span::raw(" Auto-Audio  "),
@@ -1054,9 +1054,9 @@ fn render_study_footer(frame: &mut Frame, phase: &StudyPhase, area: Rect) {
             Span::raw(" Xác nhận gõ lại  "),
             key_span("[Tab/F1]"),
             Span::raw(" Bỏ qua  "),
-            key_span("[F3]"),
+            key_span("[F3/Ctrl+P]"),
             Span::raw(" Nghe từ  "),
-            key_span("[F4]"),
+            key_span("[F4/Ctrl+E]"),
             Span::raw(" Nghe câu  "),
             key_span("[Esc]"),
             Span::raw(" Menu"),

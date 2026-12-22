@@ -465,21 +465,21 @@ impl App {
         };
 
         match key.code {
-            KeyCode::Esc | KeyCode::Char('q') => {
+            KeyCode::Esc | KeyCode::Char('q' | 'Q') => {
                 let _ = self.speaker.stop();
                 self.flashcard = None;
                 self.screen = Screen::DeckMenu;
             }
-            KeyCode::Char('p') | KeyCode::F(3) => {
+            KeyCode::Char('p' | 'P') | KeyCode::F(3) => {
                 self.speak_current_word();
             }
-            KeyCode::Char('e') | KeyCode::F(4) => {
+            KeyCode::Char('e' | 'E') | KeyCode::F(4) => {
                 self.speak_current_example();
             }
-            KeyCode::Char('a') | KeyCode::F(5) => {
+            KeyCode::Char('a' | 'A') | KeyCode::F(5) => {
                 self.toggle_auto_pronounce(deck_idx);
             }
-            KeyCode::Char('v') | KeyCode::F(6) => {
+            KeyCode::Char('v' | 'V') | KeyCode::F(6) => {
                 self.toggle_voice_preference(deck_idx, true);
             }
             KeyCode::Char(' ') => {
@@ -520,7 +520,7 @@ impl App {
                     fc.study_notice = Some("Đã lật thẻ — chọn lại [1/2/3] để đánh giá.".to_string());
                 }
             }
-            KeyCode::Char('l') => {
+            KeyCode::Char('l' | 'L') => {
                 let now = Utc::now();
                 let has_due = self
                     .decks
@@ -695,7 +695,20 @@ impl App {
             return;
         };
 
-        // Global audio/mode function shortcuts inside Study screen (safe even while typing).
+        // Global audio/mode shortcuts inside Study screen (safe even while typing).
+        if key.modifiers.contains(KeyModifiers::CONTROL) {
+            match key.code {
+                KeyCode::Char('p' | 'P') => {
+                    self.speak_current_word();
+                    return;
+                }
+                KeyCode::Char('e' | 'E') => {
+                    self.speak_current_example();
+                    return;
+                }
+                _ => {}
+            }
+        }
         match key.code {
             KeyCode::F(3) => {
                 self.speak_current_word();
@@ -720,10 +733,10 @@ impl App {
             StudyPhase::Answering => self.handle_answering_key(key),
             StudyPhase::FeedbackCorrect { .. } => match key.code {
                 KeyCode::Enter | KeyCode::Char(' ') => self.advance_to_next_card(),
-                KeyCode::Char('p') => self.speak_current_word(),
-                KeyCode::Char('e') => self.speak_current_example(),
-                KeyCode::Char('a') => self.toggle_auto_pronounce(deck_idx),
-                KeyCode::Char('v') => self.toggle_voice_preference(deck_idx, true),
+                KeyCode::Char('p' | 'P') => self.speak_current_word(),
+                KeyCode::Char('e' | 'E') => self.speak_current_example(),
+                KeyCode::Char('a' | 'A') => self.toggle_auto_pronounce(deck_idx),
+                KeyCode::Char('v' | 'V') => self.toggle_voice_preference(deck_idx, true),
                 KeyCode::Esc => {
                     let _ = self.speaker.stop();
                     self.active_card = None;
@@ -821,11 +834,7 @@ impl App {
                 card.empty_submit_notice = false;
             }
             KeyCode::Char(c) => {
-                if key.modifiers.contains(KeyModifiers::CONTROL) {
-                    if c == 'p' || c == 'P' {
-                        self.speak_current_word();
-                    }
-                } else {
+                if !key.modifiers.contains(KeyModifiers::CONTROL) {
                     card.input.push(c);
                     card.empty_submit_notice = false;
                 }
