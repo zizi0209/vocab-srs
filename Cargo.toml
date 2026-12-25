@@ -2,6 +2,8 @@
 name = "vocab-srs"
 version = "0.1.0"
 edition = "2021"
+authors = ["Zyth"]
+license = "MIT"
 description = "Interactive CLI/TUI English vocabulary spaced-repetition trainer with typing recall and Excel deck support"
 
 [dependencies]

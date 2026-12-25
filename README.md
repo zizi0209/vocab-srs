@@ -32,6 +32,7 @@
 | Deck File | Entries | Scope |
 | --- | ---: | --- |
 | `toeic_study4_full.xlsx` | 2,152 | Complete Study4 TOEIC lists + 600 Essential TOEIC Words (IPA, POS, examples, memory tips) |
+| `toeic_listening_paraphrase_ets.xlsx` | 259 | ETS TOEIC Listening Part 2/3/4 paraphrasing pairs (Audio ↔ Answer synonyms, hypernyms, traps) |
 | `it_comprehensive_full.xlsx` | 1,774 | Software Engineering, Backend/Frontend, DevOps/Cloud, Security, Databases, AI/LLM, CS |
 | `jlpt_n5_full.xlsx` | 1,656 | JLPT N5 Kanji (1,123), Katakana (228), Furigana + Romaji, Hán-Việt notes, and examples |
 | `toeic_b2_800_starter.xlsx` | 30 | Curated TOEIC B2–800+ starter sample |
@@ -147,3 +148,22 @@ vocab-srs/
 │   └── ui.rs               # Ratatui terminal interface
 └── tests/vocab_srs_tests.rs# Integration tests
 ```
+
+---
+
+## Author
+
+**Zyth** — Creator & Maintainer
+
+[![GitHub](https://img.shields.io/badge/GitHub-@zizi0209-181717?style=flat-square&logo=github)](https://github.com/zizi0209)
+[![Releases](https://img.shields.io/badge/Releases-Download_.exe-0078D6?style=flat-square&logo=windows)](https://github.com/zizi0209/vocab-srs/releases)
+[![Issues](https://img.shields.io/badge/Feedback-Open_Issue-2EA44F?style=flat-square&logo=github)](https://github.com/zizi0209/vocab-srs/issues)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow?style=flat-square)](LICENSE)
+
+If you find `vocab-srs` useful for your vocabulary study, feel free to star the repository or open an issue for bug reports, deck requests, and feature ideas.
+
+## License
+
+Licensed under the [MIT License](LICENSE).
+
+
