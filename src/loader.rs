@@ -72,18 +72,48 @@ pub fn discover_decks(search_dirs: &[PathBuf]) -> Result<(Vec<Deck>, Vec<AppErro
     Ok((decks, errors))
 }
 
-/// Resolves the default deck directories relative to the executable and current working directory.
+/// Resolves the default deck directories relative to the working directory, executable, and Cargo workspace root.
 pub fn default_deck_dirs() -> Vec<PathBuf> {
-    let mut dirs = Vec::new();
-    if let Ok(cwd) = std::env::current_dir() {
-        dirs.push(cwd.join("decks"));
+    let cwd = std::env::current_dir().ok();
+    let exe_path = std::env::current_exe().ok();
+    resolve_deck_dirs(cwd.as_deref(), exe_path.as_deref())
+}
+
+/// Pure resolver for candidate deck directories given optional current working directory and executable path.
+pub fn resolve_deck_dirs(cwd: Option<&Path>, exe_path: Option<&Path>) -> Vec<PathBuf> {
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    let mut seen: HashSet<PathBuf> = HashSet::new();
+
+    let mut push_unique = |dir: PathBuf| {
+        let key = fs::canonicalize(&dir).unwrap_or_else(|_| dir.clone());
+        if seen.insert(key) {
+            candidates.push(dir);
+        }
+    };
+
+    if let Some(dir) = cwd {
+        push_unique(dir.join("decks"));
     }
-    if let Ok(exe_path) = std::env::current_exe() {
-        if let Some(exe_dir) = exe_path.parent() {
-            dirs.push(exe_dir.join("decks"));
+    if let Some(exe_dir) = exe_path.and_then(|p| p.parent()) {
+        push_unique(exe_dir.join("decks"));
+        // When launched directly from target/debug or target/release, fall back to the Cargo workspace root.
+        for ancestor in exe_dir.ancestors().skip(1).take(3) {
+            if ancestor.join("Cargo.toml").is_file() {
+                let workspace_decks = ancestor.join("decks");
+                if workspace_decks.is_dir() {
+                    push_unique(workspace_decks);
+                }
+            }
         }
     }
-    dirs
+
+    let (existing, missing): (Vec<PathBuf>, Vec<PathBuf>) =
+        candidates.into_iter().partition(|dir| dir.is_dir());
+    if existing.is_empty() {
+        missing
+    } else {
+        existing
+    }
 }
 
 /// Determines the supported deck file type from a path's extension.

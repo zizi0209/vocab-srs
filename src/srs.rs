@@ -207,7 +207,7 @@ pub fn select_next_prompt<'a>(
         .collect();
 
     if !long_term_due.is_empty() {
-        long_term_due.sort_by(|a, b| a.2.cmp(&b.2));
+        long_term_due.sort_by_key(|a| a.2);
         let (entry, wp, _) = long_term_due.remove(0);
         return Some(NextPrompt {
             entry,

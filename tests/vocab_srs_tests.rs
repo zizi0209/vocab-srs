@@ -6,11 +6,11 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use vocab_srs::app::{App, Screen, StudyPhase};
 use vocab_srs::audio::{sanitize_for_speech, TtsSpeaker};
 use vocab_srs::error::AppError;
-use vocab_srs::loader::{discover_decks, load_deck};
+use vocab_srs::loader::{discover_decks, load_deck, resolve_deck_dirs};
 use vocab_srs::model::{DeckProgress, VocabEntry, VoicePreference};
 use vocab_srs::quiz::{
-    build_hint, contains_japanese, evaluate_typing, evaluate_typing_with_reading,
-    mask_word_in_sentence,
+    build_disambiguation_hint, build_hint, contains_japanese, evaluate_typing,
+    evaluate_typing_with_reading, find_meaning_siblings, mask_word_in_sentence,
 };
 use vocab_srs::srs::{
     apply_answer, apply_flashcard_studied, compute_deck_stats, select_flashcard_batch,
@@ -530,6 +530,175 @@ fn study_screen_hides_note_spoiler_while_answering_and_reveals_after() {
 
     let revealed_view = render_text(&app);
     assert!(revealed_view.contains("Noon = 12 gio trua"));
+
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn detects_real_toeic_synonyms_and_masks_secondary_slash_variants() {
+    let deck_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("decks")
+        .join("toeic_study4_full.xlsx");
+    let deck = load_deck(&deck_path).expect("load toeic_study4_full.xlsx");
+
+    let copier = deck.entries.iter().find(|e| e.word == "copier").expect("copier");
+    let copier_sibs = find_meaning_siblings(&deck, copier);
+    assert!(
+        copier_sibs
+            .iter()
+            .any(|s| s.word == "photocopier" && s.pos_compatible),
+        "copier and photocopier must detect each other even when photocopier lacks POS"
+    );
+
+    let receipt = deck.entries.iter().find(|e| e.word == "receipt").expect("receipt");
+    let receipt_sibs = find_meaning_siblings(&deck, receipt);
+    assert!(
+        receipt_sibs
+            .iter()
+            .any(|s| s.word == "invoice" && s.pos_compatible),
+        "receipt and invoice must detect overlapping 'hóa đơn' meaning"
+    );
+
+    let supply_provide = deck
+        .entries
+        .iter()
+        .find(|e| e.word == "supply / provide")
+        .expect("supply / provide");
+    let ex = supply_provide.example.as_deref().expect("example");
+    let masked = mask_word_in_sentence(ex, &supply_provide.word);
+    assert!(
+        !masked.to_lowercase().contains("provide"),
+        "secondary slash variant should be masked in example: {masked}"
+    );
+    assert!(masked.contains("________"));
+
+    assert_eq!(
+        build_disambiguation_hint("website", "webpage"),
+        "w e b s _ _ _ (7 ký tự)"
+    );
+    assert_eq!(
+        build_hint("require / request", 1),
+        "r _ _ _ _ _ _ (7 ký tự)"
+    );
+}
+
+#[test]
+fn synonym_collision_during_typing_gives_free_disambiguation_without_lapse() {
+    let tmp = unique_temp_dir("synonym_disambiguation");
+    let decks_dir = tmp.join("decks");
+    std::fs::create_dir_all(&decks_dir).unwrap();
+
+    let deck_path = decks_dir.join("synonyms.xlsx");
+    let mut wb = Workbook::new();
+    let ws = wb.add_worksheet();
+    ws.write_string(0, 0, "word").unwrap();
+    ws.write_string(0, 1, "pos").unwrap();
+    ws.write_string(0, 2, "meaning").unwrap();
+    ws.write_string(0, 3, "example").unwrap();
+
+    let rows = [
+        ("copier", "n.", "máy photocopy", "The copier is in the office."),
+        ("photocopier", "", "máy photocopy", "The hotel has a photocopier for guests."),
+        ("invoice", "n.", "hóa đơn", "They sent an invoice for $250."),
+        ("receipt", "n.", "biên lai, hóa đơn", "Make sure you get a receipt."),
+        ("website", "n.", "trang web", "Visit our website for details."),
+        ("webpage", "n.", "trang web", "Bookmark this webpage for later."),
+    ];
+    for (idx, (w, p, m, ex)) in rows.iter().enumerate() {
+        let r = (idx + 1) as u32;
+        ws.write_string(r, 0, *w).unwrap();
+        ws.write_string(r, 1, *p).unwrap();
+        ws.write_string(r, 2, *m).unwrap();
+        ws.write_string(r, 3, *ex).unwrap();
+    }
+    wb.save(&deck_path).unwrap();
+
+    let mut app = App::initialize_with(vec![decks_dir], TtsSpeaker::disabled()).expect("init app");
+    app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    assert_eq!(app.screen, Screen::Flashcard);
+
+    let render_text = |app: &App| -> String {
+        let backend = ratatui::backend::TestBackend::new(110, 30);
+        let mut terminal = ratatui::Terminal::new(backend).unwrap();
+        terminal.draw(|f| vocab_srs::ui::render(f, app)).unwrap();
+        let buf = terminal.backend().buffer();
+        buf.content()
+            .iter()
+            .map(|c| c.symbol())
+            .collect::<Vec<_>>()
+            .join("")
+    };
+
+    // Flip first flashcard ("copier") and verify sibling appears on the back.
+    app.handle_key(KeyEvent::new(KeyCode::Char(' '), KeyModifiers::NONE));
+    let fc_back = render_text(&app);
+    assert!(fc_back.contains("photocopier"));
+
+    // Grade first 5 cards in batch to enter Study mode on "copier".
+    app.handle_key(KeyEvent::new(KeyCode::Char('2'), KeyModifiers::NONE));
+    for _ in 0..4 {
+        app.handle_key(KeyEvent::new(KeyCode::Char(' '), KeyModifiers::NONE));
+        app.handle_key(KeyEvent::new(KeyCode::Char('2'), KeyModifiers::NONE));
+    }
+    assert_eq!(app.screen, Screen::Study);
+    assert_eq!(app.active_card.as_ref().unwrap().entry.word, "copier");
+
+    // Answering screen displays length cue without spoiling "copier" or "photocopier".
+    let study_view = render_text(&app);
+    assert!(study_view.contains("Phân biệt: 6 ký tự"));
+    assert!(!study_view.contains("photocopier"));
+
+    // Typing "photocopier" instead of "copier" does NOT cause a lapse or incorrect feedback.
+    for ch in "photocopier".chars() {
+        app.handle_key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE));
+    }
+    app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    assert_eq!(app.study_phase, StudyPhase::Answering);
+    assert_eq!(app.session_answered, 0);
+    assert_eq!(app.active_card.as_ref().unwrap().input, "");
+    let nudge_view = render_text(&app);
+    assert!(nudge_view.contains("ĐÚNG NGHĨA"));
+    assert!(nudge_view.contains("c _ _ _ _ _ (6 ký tự)"));
+
+    // Now typing "copier" passes cleanly with ExactCorrect (box_level 1, 0 lapses).
+    for ch in "copier".chars() {
+        app.handle_key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE));
+    }
+    app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    assert!(matches!(app.study_phase, StudyPhase::FeedbackCorrect { .. }));
+    let progress = &app.decks[0].progress.records["copier"];
+    assert_eq!(progress.lapse_count, 0);
+    assert_eq!(progress.box_level, 1);
+
+    // Move to "photocopier" and verify genuinely wrong word still counts as Incorrect.
+    app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    assert_eq!(app.active_card.as_ref().unwrap().entry.word, "photocopier");
+    for ch in "banana".chars() {
+        app.handle_key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE));
+    }
+    app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    assert!(matches!(app.study_phase, StudyPhase::FeedbackIncorrect { .. }));
+    assert_eq!(app.decks[0].progress.records["photocopier"].lapse_count, 1);
+
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn resolve_deck_dirs_finds_workspace_decks_when_launched_from_target_release() {
+    let tmp = unique_temp_dir("target_launch");
+    let workspace_decks = tmp.join("decks");
+    let target_release = tmp.join("target").join("release");
+    std::fs::create_dir_all(&workspace_decks).unwrap();
+    std::fs::create_dir_all(&target_release).unwrap();
+    std::fs::write(tmp.join("Cargo.toml"), "[package]\nname = \"x\"\n").unwrap();
+
+    let exe_path = target_release.join("vocab-srs.exe");
+    let resolved = resolve_deck_dirs(Some(&target_release), Some(&exe_path));
+    assert_eq!(resolved, vec![workspace_decks.clone()]);
+
+    let app = App::initialize_with(resolved, TtsSpeaker::disabled()).expect("init app");
+    assert!(!target_release.join("decks").exists());
+    assert_eq!(app.deck_dirs, vec![workspace_decks]);
 
     let _ = std::fs::remove_dir_all(&tmp);
 }

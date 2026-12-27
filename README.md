@@ -133,20 +133,38 @@ Create any `.xlsx`, `.xls`, `.ods`, `.csv`, or `.tsv` file inside `decks/` with 
 
 ```text
 vocab-srs/
-├── decks/                  # Excel/CSV vocabulary decks
-├── examples/make_samples.rs# Sample deck generator
+├── decks/                      # Excel/ODS/CSV/TSV vocabulary decks
+├── examples/make_samples.rs    # Sample deck generator
 ├── src/
-│   ├── app.rs              # Application state & screen/session orchestration
-│   ├── audio.rs            # Non-blocking TTS connector (Windows SAPI5 / say / espeak-ng)
-│   ├── error.rs            # Typed application errors
-│   ├── loader.rs           # Excel/ODS/CSV/TSV deck parser
-│   ├── main.rs             # Terminal setup & event loop
-│   ├── model.rs            # Domain models & progress serialization
-│   ├── quiz.rs             # Cloze masking, hints, Kanji/Kana/Romaji & typing evaluation
-│   ├── srs.rs              # Flashcard batching & adaptive SM-2 spaced repetition engine
-│   ├── storage.rs          # Atomic JSON progress persistence
-│   └── ui.rs               # Ratatui terminal interface
-└── tests/vocab_srs_tests.rs# Integration tests
+│   ├── main.rs                 # Terminal setup & event loop
+│   ├── lib.rs                  # Public crate module exports
+│   ├── error.rs                # Typed application errors
+│   ├── model.rs                # Domain models & progress serialization
+│   ├── loader.rs               # Excel/ODS/CSV/TSV deck discovery & parser
+│   ├── storage.rs              # Atomic JSON progress persistence
+│   ├── audio.rs                # Non-blocking TTS connector (SAPI5 / say / espeak-ng)
+│   ├── srs.rs                  # Flashcard batching & adaptive SM-2 scheduler
+│   ├── quiz/                   # Active recall & linguistic evaluation engine
+│   │   ├── mod.rs              # Public re-exports & variant helpers
+│   │   ├── evaluation.rs       # Typing evaluation & Levenshtein distance
+│   │   ├── cloze.rs            # Cloze masking, sentence highlights & hints
+│   │   ├── japanese.rs         # Kanji/Kana/Furigana & Kana→Romaji support
+│   │   └── synonyms.rs         # Inverted SynonymIndex & same-meaning disambiguation
+│   ├── app/                    # Application state & per-screen controllers
+│   │   ├── mod.rs              # App state, DeckSlot & keyboard router
+│   │   ├── menu.rs             # Deck menu navigation & preferences
+│   │   ├── flashcard.rs        # Smart Flashcard micro-batch flow
+│   │   ├── study.rs            # SRS typing, synonym nudge & retype flow
+│   │   ├── stats.rs            # Weak-word stats & session summary controls
+│   │   └── audio_ctrl.rs       # TTS playback & voice preference actions
+│   └── ui/                     # Ratatui terminal views
+│       ├── mod.rs              # Top-level screen render dispatcher
+│       ├── theme.rs            # Shared palette, formatting & highlight helpers
+│       ├── menu.rs             # Deck list & config panel
+│       ├── flashcard.rs        # Smart Flashcard screen
+│       ├── study.rs            # SRS typing & feedback screen
+│       └── stats.rs            # Weak-word analytics & completion screen
+└── tests/vocab_srs_tests.rs    # Integration tests
 ```
 
 ---
