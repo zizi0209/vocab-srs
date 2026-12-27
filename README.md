@@ -173,10 +173,10 @@ vocab-srs/
 
 **Zyth** — Creator & Maintainer
 
-[![GitHub](https://img.shields.io/badge/GitHub-@zizi0209-181717?style=flat-square&logo=github)](https://github.com/zizi0209)
-[![Releases](https://img.shields.io/badge/Releases-Download_.exe-0078D6?style=flat-square&logo=windows)](https://github.com/zizi0209/vocab-srs/releases)
-[![Issues](https://img.shields.io/badge/Feedback-Open_Issue-2EA44F?style=flat-square&logo=github)](https://github.com/zizi0209/vocab-srs/issues)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow?style=flat-square)](LICENSE)
+[![GitHub](https://flat.badgen.net/badge/GitHub/@zizi0209/181717?icon=github)](https://github.com/zizi0209)
+[![Releases](https://flat.badgen.net/badge/Releases/Download%20.exe/0078D6?icon=windows)](https://github.com/zizi0209/vocab-srs/releases)
+[![Issues](https://flat.badgen.net/badge/Feedback/Open%20Issue/2EA44F?icon=github)](https://github.com/zizi0209/vocab-srs/issues)
+[![License: MIT](https://flat.badgen.net/badge/License/MIT/yellow)](LICENSE)
 
 If you find `vocab-srs` useful for your vocabulary study, feel free to star the repository or open an issue for bug reports, deck requests, and feature ideas.
 
