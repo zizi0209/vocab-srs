@@ -139,6 +139,9 @@ pub struct WordProgress {
     pub due_at_turn: Option<u64>,
     /// True once the word has passed its intra-session verification check.
     pub session_verified: bool,
+    /// True when the word was downgraded by 1 level and is awaiting intra-session re-verification.
+    #[serde(default)]
+    pub recovery_pending: bool,
     /// True once the word has been introduced via Smart Flashcard or previously reviewed.
     #[serde(default)]
     pub flashcard_seen: bool,
@@ -162,6 +165,7 @@ impl WordProgress {
             last_reviewed_at: None,
             due_at_turn: None,
             session_verified: false,
+            recovery_pending: false,
             flashcard_seen: false,
             flashcard_confidence: 0,
         }

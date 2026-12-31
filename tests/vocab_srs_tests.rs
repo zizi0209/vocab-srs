@@ -7,14 +7,15 @@ use vocab_srs::app::{App, Screen, StudyPhase};
 use vocab_srs::audio::{sanitize_for_speech, TtsSpeaker};
 use vocab_srs::error::AppError;
 use vocab_srs::loader::{discover_decks, load_deck, resolve_deck_dirs};
-use vocab_srs::model::{DeckProgress, VocabEntry, VoicePreference};
+use vocab_srs::model::{DeckProgress, VocabEntry, VoicePreference, WordProgress};
 use vocab_srs::quiz::{
     build_disambiguation_hint, build_hint, contains_japanese, evaluate_typing,
     evaluate_typing_with_reading, find_meaning_siblings, mask_word_in_sentence,
 };
 use vocab_srs::srs::{
-    apply_answer, apply_flashcard_studied, compute_deck_stats, select_flashcard_batch,
-    select_next_prompt, AnswerOutcome, PromptReason,
+    apply_answer, apply_flashcard_studied, compute_deck_stats, count_practice_scopes,
+    grade_word_progress, select_flashcard_batch, select_next_prompt, AnswerOutcome,
+    PracticeScope, PromptReason,
 };
 use vocab_srs::storage::{load_progress, reset_progress, save_progress};
 
@@ -699,6 +700,158 @@ fn resolve_deck_dirs_finds_workspace_decks_when_launched_from_target_release() {
     let app = App::initialize_with(resolved, TtsSpeaker::disabled()).expect("init app");
     assert!(!target_release.join("decks").exists());
     assert_eq!(app.deck_dirs, vec![workspace_decks]);
+
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn soft_downgrade_drops_one_level_and_locks_after_recovery_verification() {
+    let now = Utc::now();
+    let mut wp = WordProgress::new("allocate".to_string());
+    wp.box_level = 4;
+    wp.interval_days = 7;
+    wp.flashcard_seen = true;
+    wp.session_verified = true;
+
+    // Miss at level 4 -> drops exactly 1 level to 3 and requires intra-session retry.
+    let (after_miss, miss_fb) = grade_word_progress(&wp, AnswerOutcome::Incorrect, 10, now);
+    assert_eq!(after_miss.box_level, 3);
+    assert!(after_miss.recovery_pending);
+    assert_eq!(after_miss.due_at_turn, Some(13));
+    assert_eq!(miss_fb.new_box_level, 3);
+
+    // Passing the retry locks in at level 3 (3 days), not jumping back to 4.
+    let (after_recover, recover_fb) =
+        grade_word_progress(&after_miss, AnswerOutcome::ExactCorrect, 13, now);
+    assert_eq!(after_recover.box_level, 3);
+    assert!(!after_recover.recovery_pending);
+    assert_eq!(after_recover.due_at_turn, None);
+    assert_eq!(after_recover.interval_days, 3);
+    assert_eq!(recover_fb.next_interval_days, Some(3));
+
+    // Hint (AssistedCorrect) at level 3 -> drops 1 level to 2, then locks at level 2 (1 day).
+    let (after_hint, _) =
+        grade_word_progress(&after_recover, AnswerOutcome::AssistedCorrect, 20, now);
+    assert_eq!(after_hint.box_level, 2);
+    assert!(after_hint.recovery_pending);
+    assert_eq!(after_hint.due_at_turn, Some(24));
+
+    let (after_hint_recover, _) =
+        grade_word_progress(&after_hint, AnswerOutcome::ExactCorrect, 24, now);
+    assert_eq!(after_hint_recover.box_level, 2);
+    assert!(!after_hint_recover.recovery_pending);
+    assert_eq!(after_hint_recover.interval_days, 1);
+
+    // Miss at level 2 -> drops to level 1, then passes retry back to level 2 (1 day).
+    let (after_lvl2_miss, _) =
+        grade_word_progress(&after_hint_recover, AnswerOutcome::Incorrect, 30, now);
+    assert_eq!(after_lvl2_miss.box_level, 1);
+    assert!(after_lvl2_miss.recovery_pending);
+    let (after_lvl2_recover, _) =
+        grade_word_progress(&after_lvl2_miss, AnswerOutcome::ExactCorrect, 33, now);
+    assert_eq!(after_lvl2_recover.box_level, 2);
+    assert!(!after_lvl2_recover.recovery_pending);
+    assert_eq!(after_lvl2_recover.interval_days, 1);
+}
+
+#[test]
+fn level_targeted_practice_allows_drilling_specific_box_regardless_of_srs_schedule() {
+    let tmp = unique_temp_dir("level_practice");
+    let decks_dir = tmp.join("decks");
+    std::fs::create_dir_all(&decks_dir).unwrap();
+
+    let deck_path = decks_dir.join("level_drill.xlsx");
+    let mut wb = Workbook::new();
+    let ws = wb.add_worksheet();
+    ws.write_string(0, 0, "word").unwrap();
+    ws.write_string(0, 1, "meaning").unwrap();
+    let rows = [
+        ("alpha", "chu alpha"),
+        ("beta", "chu beta"),
+        ("gamma", "chu gamma"),
+    ];
+    for (idx, (w, m)) in rows.iter().enumerate() {
+        let r = (idx + 1) as u32;
+        ws.write_string(r, 0, *w).unwrap();
+        ws.write_string(r, 1, *m).unwrap();
+    }
+    wb.save(&deck_path).unwrap();
+
+    // Pre-seed progress: alpha at level 2 (not due yet), beta at level 3 (not due yet), gamma unseen.
+    let deck = load_deck(&deck_path).unwrap();
+    let future = Utc::now() + Duration::days(5);
+    let mut progress = DeckProgress::new(deck.name.clone());
+    let mut wp_alpha = WordProgress::new("alpha".to_string());
+    wp_alpha.box_level = 2;
+    wp_alpha.flashcard_seen = true;
+    wp_alpha.session_verified = true;
+    wp_alpha.interval_days = 1;
+    wp_alpha.next_review_at = Some(future);
+    let mut wp_beta = WordProgress::new("beta".to_string());
+    wp_beta.box_level = 3;
+    wp_beta.flashcard_seen = true;
+    wp_beta.session_verified = true;
+    wp_beta.interval_days = 3;
+    wp_beta.next_review_at = Some(future);
+    progress.records.insert("alpha".to_string(), wp_alpha);
+    progress.records.insert("beta".to_string(), wp_beta);
+    save_progress(&deck, &progress).unwrap();
+
+    let counts = count_practice_scopes(&deck, &progress);
+    assert_eq!(counts.all_in_deck, 3);
+    assert_eq!(counts.all_learned, 2);
+    assert_eq!(counts.by_level[2], 1);
+    assert_eq!(counts.by_level[3], 1);
+    assert_eq!(counts.unseen, 1);
+
+    let mut app = App::initialize_with(vec![decks_dir], TtsSpeaker::disabled()).expect("init app");
+    // Open PracticeSetup from DeckMenu with [c] even though gamma is unseen and nothing is due.
+    app.handle_key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::NONE));
+    assert_eq!(app.screen, Screen::PracticeSetup);
+
+    // Select [4] = Level(2) in free mode (default), then Enter.
+    app.handle_key(KeyEvent::new(KeyCode::Char('4'), KeyModifiers::NONE));
+    app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    assert_eq!(app.screen, Screen::Study);
+    assert_eq!(
+        app.practice_session.as_ref().unwrap().scope,
+        PracticeScope::Level(2)
+    );
+    assert_eq!(app.active_card.as_ref().unwrap().entry.word, "alpha");
+
+    // Miss once in free practice: stays box_level 2 and stays in queue for retry.
+    for ch in "wrong".chars() {
+        app.handle_key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE));
+    }
+    app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    assert!(matches!(app.study_phase, StudyPhase::FeedbackIncorrect { .. }));
+    assert_eq!(app.decks[0].progress.records["alpha"].box_level, 2);
+    app.handle_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
+
+    // Retry "alpha" correctly -> finishes the Level 2 round.
+    assert_eq!(app.active_card.as_ref().unwrap().entry.word, "alpha");
+    for ch in "alpha".chars() {
+        app.handle_key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE));
+    }
+    app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    assert!(matches!(app.study_phase, StudyPhase::FeedbackCorrect { .. }));
+    app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    assert_eq!(app.screen, Screen::SessionComplete);
+
+    // From SessionComplete, press [c], pick [5] = Level(3), toggle [m] to update SRS, and pass "beta".
+    app.handle_key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::NONE));
+    assert_eq!(app.screen, Screen::PracticeSetup);
+    app.handle_key(KeyEvent::new(KeyCode::Char('5'), KeyModifiers::NONE));
+    app.handle_key(KeyEvent::new(KeyCode::Char('m'), KeyModifiers::NONE));
+    assert!(app.practice_update_srs);
+    app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    assert_eq!(app.active_card.as_ref().unwrap().entry.word, "beta");
+
+    for ch in "beta".chars() {
+        app.handle_key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE));
+    }
+    app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    assert_eq!(app.decks[0].progress.records["beta"].box_level, 4);
 
     let _ = std::fs::remove_dir_all(&tmp);
 }

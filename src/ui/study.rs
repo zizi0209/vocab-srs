@@ -49,7 +49,22 @@ pub(super) fn render_study(frame: &mut Frame, app: &App, area: Rect) {
 
 fn render_study_header(frame: &mut Frame, app: &App, slot: &DeckSlot, area: Rect) {
     let accuracy = session_accuracy(app.session_correct, app.session_answered);
-    let mode_badge = if app.cram_mode {
+    let mode_badge = if let Some(ps) = &app.practice_session {
+        let srs_tag = if ps.update_srs { "SRS" } else { "TỰ DO" };
+        Span::styled(
+            format!(
+                " ÔN {} ({}/{}) [{}] ",
+                ps.scope.short_label().to_uppercase(),
+                ps.completed_words.min(ps.total_words),
+                ps.total_words,
+                srs_tag
+            ),
+            Style::default()
+                .bg(WARN)
+                .fg(Color::Black)
+                .add_modifier(Modifier::BOLD),
+        )
+    } else if app.cram_mode {
         Span::styled(
             " ÔN TỰ DO (CRAM) ",
             Style::default()

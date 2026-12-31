@@ -55,6 +55,9 @@ impl App {
             KeyCode::Char('R') => {
                 self.confirm_reset = true;
             }
+            KeyCode::Char('c' | 'C') => {
+                self.open_practice_setup(deck_idx);
+            }
             KeyCode::Enter => {
                 self.start_session(deck_idx, false);
             }
@@ -66,7 +69,7 @@ impl App {
         match key.code {
             KeyCode::Char('c' | 'C') => {
                 if let Some(deck_idx) = self.active_deck_idx {
-                    self.start_session(deck_idx, true);
+                    self.open_practice_setup(deck_idx);
                 }
             }
             KeyCode::Enter | KeyCode::Esc | KeyCode::Char('q') => {

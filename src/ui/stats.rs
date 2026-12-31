@@ -103,6 +103,8 @@ pub(super) fn render_deck_stats(frame: &mut Frame, app: &App, area: Rect) {
             Span::raw(" Cuộn   "),
             key_span("[Enter]"),
             Span::raw(" Vào học ngay   "),
+            key_span("[c]"),
+            Span::raw(" Ôn theo cấp độ   "),
             key_span("[Shift+R]"),
             Span::raw(" Đặt lại tiến trình   "),
             key_span("[Esc]"),
@@ -122,11 +124,25 @@ pub(super) fn render_session_complete(frame: &mut Frame, app: &App, area: Rect) 
         .unwrap_or("Deck");
 
     let accuracy = session_accuracy(app.session_correct, app.session_answered);
+    let title_text = if app.practice_session.is_some() {
+        "★ HOÀN THÀNH VÒNG ÔN TẬP TỰ CHỌN! ★"
+    } else {
+        "★ HOÀN THÀNH TẤT CẢ TỪ CẦN ÔN HÔM NAY! ★"
+    };
+    let subtitle_text = if let Some(ps) = &app.practice_session {
+        format!(
+            "Bạn đã hoàn thành vòng luyện gõ \"{}\" ({} từ).",
+            ps.scope.short_label(),
+            ps.total_words
+        )
+    } else {
+        "Tất cả các từ đến hạn đã vượt qua Flashcard & kiểm tra Repetition dài hạn.".to_string()
+    };
 
     let lines = vec![
         Line::from(""),
         Line::from(Span::styled(
-            "★ HOÀN THÀNH TẤT CẢ TỪ CẦN ÔN HÔM NAY! ★",
+            title_text,
             Style::default().fg(SUCCESS).add_modifier(Modifier::BOLD),
         )),
         Line::from(""),
@@ -136,11 +152,11 @@ pub(super) fn render_session_complete(frame: &mut Frame, app: &App, area: Rect) 
             app.session_answered, accuracy
         )),
         Line::from(""),
-        Line::from("Tất cả các từ trong file đã vượt qua Flashcard & kiểm tra Repetition dài hạn."),
+        Line::from(subtitle_text),
         Line::from(""),
         Line::from(vec![
             key_span("[c]"),
-            Span::raw(" Ôn luyện tự do (Cram mode)   "),
+            Span::raw(" Chọn cấp độ ôn tiếp   "),
             key_span("[Enter / Esc]"),
             Span::raw(" Về danh sách bộ từ"),
         ]),

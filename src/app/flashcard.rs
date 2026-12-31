@@ -186,9 +186,15 @@ impl App {
         if fc.current_idx >= fc.queue.len() {
             let _ = self.speaker.stop();
             self.flashcard = None;
-            self.status_message = Some(
-                "✓ Đã học xong cụm Flashcard! Bắt đầu luyện gõ theo Spaced Repetition.".to_string(),
-            );
+            let all_introduced = self
+                .decks
+                .get(deck_idx)
+                .is_some_and(|slot| slot.stats.unseen == 0);
+            self.status_message = Some(if all_introduced {
+                "★ Đã xem hết toàn bộ từ trong file! Đang luyện gõ SRS (nhấn [Esc] → [c] để ôn theo cấp độ).".to_string()
+            } else {
+                "✓ Đã học xong cụm Flashcard! Bắt đầu luyện gõ theo Spaced Repetition.".to_string()
+            });
             self.advance_to_next_card();
         } else {
             self.pronounce_active_flashcard_if_auto();

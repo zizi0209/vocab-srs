@@ -49,6 +49,120 @@ pub struct ReviewFeedback {
     pub summary_vi: String,
 }
 
+/// Target subset of words for voluntary practice outside scheduled SRS due dates.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PracticeScope {
+    AllLearned,
+    Level(u8),
+    AllInDeck,
+}
+
+/// Ordered list of selectable practice scopes shown in the practice picker.
+pub const PRACTICE_SCOPES: [PracticeScope; 9] = [
+    PracticeScope::AllLearned,
+    PracticeScope::Level(0),
+    PracticeScope::Level(1),
+    PracticeScope::Level(2),
+    PracticeScope::Level(3),
+    PracticeScope::Level(4),
+    PracticeScope::Level(5),
+    PracticeScope::Level(6),
+    PracticeScope::AllInDeck,
+];
+
+impl PracticeScope {
+    /// Returns a concise Vietnamese label describing the practice scope.
+    pub fn label(self) -> &'static str {
+        match self {
+            PracticeScope::AllLearned => "Tất cả từ đã học qua (Mọi cấp 0–6)",
+            PracticeScope::Level(0) => "Cấp 0/6 — Chưa vững / mới sai",
+            PracticeScope::Level(1) => "Cấp 1/6 — Mới nhớ bước đầu",
+            PracticeScope::Level(2) => "Cấp 2/6 — Đang nhớ (chu kỳ 1 ngày)",
+            PracticeScope::Level(3) => "Cấp 3/6 — Đang nhớ (chu kỳ 3 ngày)",
+            PracticeScope::Level(4) => "Cấp 4/6 — Khá vững (chu kỳ 7 ngày)",
+            PracticeScope::Level(5) => "Cấp 5/6 — Nhớ tốt (chu kỳ 15 ngày)",
+            PracticeScope::Level(_) => "Cấp 6/6 — Thành thạo (chu kỳ 21+ ngày)",
+            PracticeScope::AllInDeck => "Toàn bộ từ trong file (gồm cả từ chưa học)",
+        }
+    }
+
+    /// Returns a compact badge label for the Study header.
+    pub fn short_label(self) -> String {
+        match self {
+            PracticeScope::AllLearned => "Tất cả đã học".to_string(),
+            PracticeScope::Level(lvl) => format!("Cấp {lvl}/6"),
+            PracticeScope::AllInDeck => "Toàn bộ bộ từ".to_string(),
+        }
+    }
+}
+
+/// Per-scope word counts for a deck and its current progress.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PracticeScopeCounts {
+    pub all_in_deck: usize,
+    pub all_learned: usize,
+    pub by_level: [usize; 7],
+    pub unseen: usize,
+}
+
+/// Counts words available in each `PracticeScope` for the given deck.
+pub fn count_practice_scopes(deck: &Deck, progress: &DeckProgress) -> PracticeScopeCounts {
+    let mut all_learned = 0usize;
+    let mut by_level = [0usize; 7];
+    let mut unseen = 0usize;
+
+    for entry in &deck.entries {
+        match progress.records.get(&entry.id) {
+            Some(wp) if wp.is_introduced() => {
+                all_learned += 1;
+                let idx = (wp.box_level as usize).min(6);
+                by_level[idx] += 1;
+            }
+            _ => {
+                unseen += 1;
+            }
+        }
+    }
+
+    PracticeScopeCounts {
+        all_in_deck: deck.entries.len(),
+        all_learned,
+        by_level,
+        unseen,
+    }
+}
+
+/// Returns the word count corresponding to `scope`.
+pub fn practice_scope_count(counts: &PracticeScopeCounts, scope: PracticeScope) -> usize {
+    match scope {
+        PracticeScope::AllLearned => counts.all_learned,
+        PracticeScope::Level(lvl) => counts.by_level[(lvl as usize).min(6)],
+        PracticeScope::AllInDeck => counts.all_in_deck,
+    }
+}
+
+/// Filters deck entries matching the selected `PracticeScope`.
+pub fn collect_practice_entries<'a>(
+    deck: &'a Deck,
+    progress: &DeckProgress,
+    scope: PracticeScope,
+) -> Vec<&'a VocabEntry> {
+    deck.entries
+        .iter()
+        .filter(|entry| match scope {
+            PracticeScope::AllInDeck => true,
+            PracticeScope::AllLearned => progress
+                .records
+                .get(&entry.id)
+                .is_some_and(WordProgress::is_introduced),
+            PracticeScope::Level(lvl) => progress
+                .records
+                .get(&entry.id)
+                .is_some_and(|wp| wp.is_introduced() && wp.box_level.min(6) == lvl.min(6)),
+        })
+        .collect()
+}
+
 /// Computes deck summary statistics at a given timestamp.
 pub fn compute_deck_stats(deck: &Deck, progress: &DeckProgress, now: DateTime<Utc>) -> DeckStats {
     let mut unseen = 0usize;
@@ -399,11 +513,12 @@ pub fn grade_word_progress(
         AnswerOutcome::Incorrect => {
             next.lapse_count += 1;
             next.session_misses += 1;
-            next.box_level = 0;
+            next.box_level = next.box_level.saturating_sub(1);
             next.ease_factor = (next.ease_factor - 0.2).max(1.3);
             next.interval_days = 0;
             next.next_review_at = None;
             next.session_verified = false;
+            next.recovery_pending = next.box_level >= 1;
 
             // Shorter intra-session interval when missed multiple times.
             let gap = match next.session_misses {
@@ -418,8 +533,8 @@ pub fn grade_word_progress(
                 next_turn_gap: Some(gap),
                 next_interval_days: None,
                 summary_vi: format!(
-                    "Sẽ lặp lại sau {} câu hỏi (sai {} lần liên tiếp)",
-                    gap, next.session_misses
+                    "Hạ xuống Cấp {}/6 — lặp lại sau {} câu hỏi (sai {} lần liên tiếp)",
+                    next.box_level, gap, next.session_misses
                 ),
             };
             (next, feedback)
@@ -427,8 +542,11 @@ pub fn grade_word_progress(
         AnswerOutcome::AssistedCorrect => {
             next.correct_count += 1;
             next.session_misses = 0;
-            next.box_level = next.box_level.min(1);
+            next.box_level = next.box_level.saturating_sub(1);
+            next.interval_days = 0;
+            next.next_review_at = None;
             next.session_verified = false;
+            next.recovery_pending = next.box_level >= 1;
 
             let gap = 4;
             next.due_at_turn = Some(current_turn + gap);
@@ -437,7 +555,10 @@ pub fn grade_word_progress(
                 new_box_level: next.box_level,
                 next_turn_gap: Some(gap),
                 next_interval_days: None,
-                summary_vi: format!("Có dùng gợi ý — sẽ hỏi lại sau {} câu hỏi", gap),
+                summary_vi: format!(
+                    "Có dùng gợi ý (Cấp {}/6) — sẽ hỏi lại sau {} câu hỏi",
+                    next.box_level, gap
+                ),
             };
             (next, feedback)
         }
@@ -448,6 +569,7 @@ pub fn grade_word_progress(
             if next.box_level == 0 {
                 next.box_level = 1;
                 next.session_verified = false;
+                next.recovery_pending = false;
                 let gap = if next.lapse_count > 0 { 5 } else { 6 };
                 next.due_at_turn = Some(current_turn + gap);
 
@@ -458,9 +580,29 @@ pub fn grade_word_progress(
                     summary_vi: format!("Sẽ kiểm tra lại sau {} câu hỏi để chắc chắn thuộc", gap),
                 };
                 (next, feedback)
+            } else if next.recovery_pending && next.box_level >= 2 {
+                next.recovery_pending = false;
+                next.due_at_turn = None;
+                next.session_verified = true;
+
+                let days = compute_interval_days(next.box_level, next.interval_days, next.ease_factor);
+                next.interval_days = days;
+                next.next_review_at = Some(now + Duration::days(days as i64));
+
+                let feedback = ReviewFeedback {
+                    new_box_level: next.box_level,
+                    next_turn_gap: None,
+                    next_interval_days: Some(days),
+                    summary_vi: format!(
+                        "Đã nhớ lại (Cấp {}/6)! Hẹn ôn lại sau {} ngày",
+                        next.box_level, days
+                    ),
+                };
+                (next, feedback)
             } else {
                 next.box_level = (next.box_level + 1).min(6);
                 next.ease_factor = (next.ease_factor + 0.1).min(3.0);
+                next.recovery_pending = false;
                 next.due_at_turn = None;
                 next.session_verified = true;
 

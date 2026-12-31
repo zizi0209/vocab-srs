@@ -71,6 +71,8 @@ pub(super) fn render_deck_menu(frame: &mut Frame, app: &App, area: Rect) {
             Span::raw(" Học (Flashcard → Luyện gõ)   "),
             key_span("[f]"),
             Span::raw(" Học Flashcard mới   "),
+            key_span("[c]"),
+            Span::raw(" Ôn theo cấp độ   "),
             key_span("[s]"),
             Span::raw(" Từ hay sai"),
         ]));
@@ -269,6 +271,19 @@ fn render_deck_detail(frame: &mut Frame, app: &App, area: Rect) {
             format!("{} lượt", slot.stats.daily_reviewed),
             SUCCESS,
         ),
+        detail_line(
+            "Ôn theo cấp độ [c]:",
+            if slot.stats.unseen == 0 && slot.stats.total_words > 0 {
+                "★ ĐÃ MỞ KHÓA (đã xem hết file — nhấn [c] để chọn cấp độ)".to_string()
+            } else {
+                "Sẵn sàng (nhấn [c] để ôn tự chọn theo từng cấp 0–6)".to_string()
+            },
+            if slot.stats.unseen == 0 && slot.stats.total_words > 0 {
+                SUCCESS
+            } else {
+                ACCENT
+            },
+        ),
         Line::from(""),
         Line::from(Span::styled(
             "Lộ trình học thông minh (Flashcard → Repetition):",
@@ -276,7 +291,7 @@ fn render_deck_detail(frame: &mut Frame, app: &App, area: Rect) {
         )),
         Line::from("1. Học cụm 5 thẻ Flashcard thông minh (IPA, phát âm mẫu, ví dụ, mẹo nhớ)."),
         Line::from("2. Tự động chuyển sang luyện gõ từ + điền câu Cloze theo Spaced Repetition."),
-        Line::from("3. Gõ sai → lặp lại sau 3→2→1 câu; nhớ chắc → ôn lại sau 1→3→7→15+ ngày."),
+        Line::from("3. Gõ sai / dùng gợi ý → hạ 1 cấp; nhớ chắc → ôn lại sau 1→3→7→15+ ngày."),
     ];
 
     let info = Paragraph::new(details).wrap(Wrap { trim: true });

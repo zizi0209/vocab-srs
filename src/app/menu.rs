@@ -36,6 +36,9 @@ impl App {
             KeyCode::Char('f') if !self.decks.is_empty() => {
                 self.start_flashcard_session(self.selected_deck_idx);
             }
+            KeyCode::Char('c' | 'C') if !self.decks.is_empty() => {
+                self.open_practice_setup(self.selected_deck_idx);
+            }
             KeyCode::Char('s') if !self.decks.is_empty() => {
                 self.active_deck_idx = Some(self.selected_deck_idx);
                 self.stats_scroll = 0;

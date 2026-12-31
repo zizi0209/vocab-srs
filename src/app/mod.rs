@@ -3,6 +3,7 @@
 mod audio_ctrl;
 mod flashcard;
 mod menu;
+mod practice;
 mod stats;
 mod study;
 
@@ -11,7 +12,7 @@ use crate::error::AppError;
 use crate::loader::{default_deck_dirs, discover_decks};
 use crate::model::{Deck, DeckProgress, DeckStats, VocabEntry, WordProgress};
 use crate::quiz::{build_hint, contains_japanese, MeaningSibling, SynonymIndex, TypingEvaluation};
-use crate::srs::{compute_deck_stats, PromptReason, ReviewFeedback};
+use crate::srs::{compute_deck_stats, PracticeScope, PromptReason, ReviewFeedback};
 use crate::storage::load_progress;
 use chrono::Utc;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -24,6 +25,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 pub enum Screen {
     DeckMenu,
     Flashcard,
+    PracticeSetup,
     Study,
     DeckStats,
     SessionComplete,
@@ -107,6 +109,16 @@ pub struct DeckSlot {
     pub synonym_index: SynonymIndex,
 }
 
+/// Voluntary practice round targeting a chosen level or full deck.
+#[derive(Debug, Clone)]
+pub struct PracticeSession {
+    pub scope: PracticeScope,
+    pub update_srs: bool,
+    pub queue: Vec<String>,
+    pub total_words: usize,
+    pub completed_words: usize,
+}
+
 /// Top-level application state.
 pub struct App {
     pub screen: Screen,
@@ -120,6 +132,9 @@ pub struct App {
     // Active session state
     pub active_deck_idx: Option<usize>,
     pub cram_mode: bool,
+    pub practice_session: Option<PracticeSession>,
+    pub practice_setup_idx: usize,
+    pub practice_update_srs: bool,
     pub flashcard: Option<FlashcardSession>,
     pub active_card: Option<ActiveCard>,
     pub study_phase: StudyPhase,
@@ -169,6 +184,9 @@ impl App {
             status_message: None,
             active_deck_idx: None,
             cram_mode: false,
+            practice_session: None,
+            practice_setup_idx: 0,
+            practice_update_srs: false,
             flashcard: None,
             active_card: None,
             study_phase: StudyPhase::Answering,
@@ -231,6 +249,7 @@ impl App {
         match self.screen {
             Screen::DeckMenu => self.handle_menu_key(key),
             Screen::Flashcard => self.handle_flashcard_key(key),
+            Screen::PracticeSetup => self.handle_practice_setup_key(key),
             Screen::Study => self.handle_study_key(key),
             Screen::DeckStats => self.handle_stats_key(key),
             Screen::SessionComplete => self.handle_complete_key(key),
@@ -260,6 +279,7 @@ impl App {
     pub(super) fn reset_session_counters(&mut self, deck_idx: usize, cram_mode: bool) {
         self.active_deck_idx = Some(deck_idx);
         self.cram_mode = cram_mode;
+        self.practice_session = None;
         self.session_answered = 0;
         self.session_correct = 0;
         self.session_streak = 0;

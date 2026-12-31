@@ -1,4 +1,5 @@
-use super::{ActiveCard, App, Screen, StudyPhase, SynonymNudge};
+use super::{ActiveCard, App, DeckSlot, Screen, StudyPhase, SynonymNudge};
+use crate::model::{VocabEntry, WordProgress};
 use crate::quiz::{
     build_disambiguation_hint, evaluate_typing_with_reading, find_matching_sibling,
     mask_word_in_sentence, TypingEvaluation,
@@ -46,6 +47,41 @@ impl App {
         let now = Utc::now();
         slot.stats = compute_deck_stats(&slot.deck, &slot.progress, now);
 
+        if let Some(ps) = self.practice_session.as_mut() {
+            while !ps.queue.is_empty() {
+                if ps.queue.len() > 1 && self.last_word_id.as_deref() == Some(ps.queue[0].as_str())
+                {
+                    ps.queue.swap(0, 1);
+                }
+                let word_id = ps.queue[0].clone();
+                if let Some(entry) = slot.deck.entries.iter().find(|e| e.id == word_id) {
+                    let wp = slot
+                        .progress
+                        .records
+                        .get(&entry.id)
+                        .cloned()
+                        .unwrap_or_else(|| WordProgress::new(entry.id.clone()));
+                    let base_turn = slot.progress.total_turns;
+                    self.active_card = Some(make_active_card(
+                        slot,
+                        entry,
+                        PromptReason::CramPractice,
+                        wp,
+                        base_turn,
+                    ));
+                    self.study_phase = StudyPhase::Answering;
+                    self.screen = Screen::Study;
+                    return;
+                }
+                ps.queue.remove(0);
+            }
+
+            let _ = self.speaker.stop();
+            self.active_card = None;
+            self.screen = Screen::SessionComplete;
+            return;
+        }
+
         let next = select_next_prompt(
             &slot.deck,
             &slot.progress,
@@ -72,26 +108,14 @@ impl App {
                 if let Some(ff) = prompt.fast_forwarded_turn {
                     slot.progress.total_turns = ff;
                 }
-                let masked_example = prompt
-                    .entry
-                    .example
-                    .as_deref()
-                    .map(|s| mask_word_in_sentence(s, &prompt.entry.word));
-                let meaning_siblings = slot.synonym_index.siblings_for(&slot.deck, prompt.entry);
 
-                self.active_card = Some(ActiveCard {
-                    entry: prompt.entry.clone(),
-                    reason: prompt.reason,
-                    word_progress: prompt.word_progress,
-                    masked_example,
-                    meaning_siblings,
-                    synonym_nudge: None,
-                    hint_level: 0,
-                    show_example_meaning: false,
-                    input: String::new(),
-                    empty_submit_notice: false,
+                self.active_card = Some(make_active_card(
+                    slot,
+                    prompt.entry,
+                    prompt.reason,
+                    prompt.word_progress,
                     effective_base_turn,
-                });
+                ));
                 self.study_phase = StudyPhase::Answering;
                 self.screen = Screen::Study;
             }
@@ -286,9 +310,9 @@ impl App {
         let Some(deck_idx) = self.active_deck_idx else {
             return;
         };
-        let Some(slot) = self.decks.get_mut(deck_idx) else {
+        if deck_idx >= self.decks.len() {
             return;
-        };
+        }
 
         let evaluation = if gave_up {
             TypingEvaluation {
@@ -347,32 +371,57 @@ impl App {
         }
         self.last_word_id = Some(card.entry.id.clone());
 
-        let now = Utc::now();
-        let feedback = if self.cram_mode {
-            ReviewFeedback {
-                new_box_level: card.word_progress.box_level,
-                next_turn_gap: None,
-                next_interval_days: None,
-                summary_vi: "Chế độ ôn tự do (không thay đổi lịch SRS dài hạn)".to_string(),
+        let mut practice_update_srs: Option<bool> = None;
+        if let Some(ps) = self.practice_session.as_mut() {
+            practice_update_srs = Some(ps.update_srs);
+            if let Some(pos) = ps.queue.iter().position(|id| id == &card.entry.id) {
+                ps.queue.remove(pos);
             }
-        } else {
-            let (updated_progress, fb) = apply_answer(
-                &slot.progress,
-                &card.entry.id,
-                outcome,
-                card.effective_base_turn,
-                now,
-            );
-            slot.progress = updated_progress;
-            slot.stats = compute_deck_stats(&slot.deck, &slot.progress, now);
-            if let Err(err) = save_progress(&slot.deck, &slot.progress) {
-                self.status_message = Some(format!("Cảnh báo lưu tiến trình: {err}"));
+            if evaluation.is_correct {
+                ps.completed_words += 1;
+            } else {
+                let insert_at = 2.min(ps.queue.len());
+                ps.queue.insert(insert_at, card.entry.id.clone());
             }
-            fb
+        }
+
+        let should_update_srs = match practice_update_srs {
+            Some(flag) => flag,
+            None => !self.cram_mode,
         };
 
-        let auto_pronounce = slot.progress.auto_pronounce;
-        let voice = slot.progress.voice_preference;
+        let now = Utc::now();
+        let (feedback, auto_pronounce, voice) = {
+            let slot = &mut self.decks[deck_idx];
+            let fb = if !should_update_srs {
+                ReviewFeedback {
+                    new_box_level: card.word_progress.box_level,
+                    next_turn_gap: None,
+                    next_interval_days: None,
+                    summary_vi: if evaluation.is_correct {
+                        "Chế độ ôn tự do (không thay đổi lịch SRS dài hạn)".to_string()
+                    } else {
+                        "Chế độ ôn tự do — sẽ hỏi lại sau 2 câu trong vòng này (không đổi lịch SRS)"
+                            .to_string()
+                    },
+                }
+            } else {
+                let (updated_progress, fb) = apply_answer(
+                    &slot.progress,
+                    &card.entry.id,
+                    outcome,
+                    card.effective_base_turn,
+                    now,
+                );
+                slot.progress = updated_progress;
+                slot.stats = compute_deck_stats(&slot.deck, &slot.progress, now);
+                if let Err(err) = save_progress(&slot.deck, &slot.progress) {
+                    self.status_message = Some(format!("Cảnh báo lưu tiến trình: {err}"));
+                }
+                fb
+            };
+            (fb, slot.progress.auto_pronounce, slot.progress.voice_preference)
+        };
 
         self.study_phase = if evaluation.is_correct {
             StudyPhase::FeedbackCorrect { feedback }
@@ -391,6 +440,34 @@ impl App {
                 self.status_message = Some(format!("Lỗi phát âm: {err}"));
             }
         }
+    }
+}
+
+fn make_active_card(
+    slot: &DeckSlot,
+    entry: &VocabEntry,
+    reason: PromptReason,
+    word_progress: WordProgress,
+    effective_base_turn: u64,
+) -> ActiveCard {
+    let masked_example = entry
+        .example
+        .as_deref()
+        .map(|s| mask_word_in_sentence(s, &entry.word));
+    let meaning_siblings = slot.synonym_index.siblings_for(&slot.deck, entry);
+
+    ActiveCard {
+        entry: entry.clone(),
+        reason,
+        word_progress,
+        masked_example,
+        meaning_siblings,
+        synonym_nudge: None,
+        hint_level: 0,
+        show_example_meaning: false,
+        input: String::new(),
+        empty_submit_notice: false,
+        effective_base_turn,
     }
 }
 
